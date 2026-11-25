@@ -116,11 +116,11 @@ Lưu ý:
 ```powershell
 Set-Location "D:\Nam3\Ki1\PBL4\MyDrive-Sync"
 
-$env:PBL4SYNC_TLS_KEYSTORE = "$PWD\certs\server-lan-172.p12"
+$env:PBL4SYNC_TLS_KEYSTORE = "$PWD\certs\server.p12"
 $env:PBL4SYNC_TLS_KEYSTORE_PASSWORD = Read-Host "Mat khau keystore Server"
 $env:PBL4SYNC_TLS_KEY_PASSWORD = $env:PBL4SYNC_TLS_KEYSTORE_PASSWORD
 
-$env:PBL4SYNC_TLS_TRUSTSTORE = "$PWD\certs\server-lan-172-truststore.p12"
+$env:PBL4SYNC_TLS_TRUSTSTORE = "$PWD\certs\server-truststore.p12"
 $env:PBL4SYNC_TLS_TRUSTSTORE_PASSWORD = Read-Host "Mat khau truststore Client"
 
 code .
