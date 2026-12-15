@@ -1,8 +1,24 @@
 /target/
 /out/
+/build/
 *.class
 .idea/
 *.iml
+.vs/
 CompanySync/
+.pbl4sync/
 .pbl4sync-state.properties
+/config/
+# Local logs and temporary files
+*.log
+*.tmp
+*.bak
+*.swp
+*.swo
+BackUp/
+certs/
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
 /certs/
