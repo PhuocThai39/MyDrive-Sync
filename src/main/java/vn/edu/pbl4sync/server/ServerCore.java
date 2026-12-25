@@ -50,8 +50,6 @@ import static vn.edu.pbl4sync.common.MessageTypes.FILE_DELETE;
 import static vn.edu.pbl4sync.common.MessageTypes.FILE_DELIVER;
 import static vn.edu.pbl4sync.common.MessageTypes.FILE_EVENT;
 import static vn.edu.pbl4sync.common.MessageTypes.FILE_EVENT_RESULT;
-import static vn.edu.pbl4sync.common.MessageTypes.FILE_FETCH_REQUEST;
-import static vn.edu.pbl4sync.common.MessageTypes.FILE_RELAY_UPLOAD;
 import static vn.edu.pbl4sync.common.MessageTypes.FILE_ROLLBACK_REQUEST;
 import static vn.edu.pbl4sync.common.MessageTypes.FILE_UPLOAD_REQUEST;
 import static vn.edu.pbl4sync.common.MessageTypes.FILE_VERSIONS_REQUEST;
@@ -94,7 +92,6 @@ public class ServerCore implements AutoCloseable {
     private final ServerConfig config;
     private final ConnectionManager connections = new ConnectionManager();
     private final List<ServerLogListener> logListeners = new CopyOnWriteArrayList<>();
-    private final Map<String, RelayTicket> relayTickets = new ConcurrentHashMap<>();
     private ExecutorService clientPool;
     private ExecutorService transferPool;
     private SSLContext tlsContext;
@@ -171,8 +168,7 @@ public class ServerCore implements AutoCloseable {
             case CHUNK_UPLOAD -> chunkUpload(session, received);
             case FILE_EVENT -> fileEvent(session, received);
             case FILE_ROLLBACK_REQUEST -> rollbackFile(session, p);
-            case FILE_APPLIED -> fileApplied(session, p);
-            case FILE_RELAY_UPLOAD -> relayUpload(session, received);
+            case FILE_APPLIED -> fileApplied(session, p);           
             case SYNC_REPORT -> syncReport(session, p);
             default -> session.send(p.response(ERROR).with("message", "Unknown message type: " + p.type()));
         }
@@ -681,30 +677,6 @@ public class ServerCore implements AutoCloseable {
         db.markReplica(fileId, s.agentId(), p.getLong("version", 0), p.get("checksum"));
     }
 
-    private void relayUpload(ClientSession source, ReceivedPacket received) throws Exception {
-        Packet p = received.packet();
-        if (received.payloadPath() == null) return;
-        String ticketId = p.get("ticket");
-        RelayTicket ticket = relayTickets.remove(ticketId);
-        if (ticket == null || ticket.expiresAt() < System.currentTimeMillis()) return;
-        if (ticket.sourceAgentId() != source.agentId()) return;
-        long targetAgentId = p.getLong("targetAgentId", 0);
-        if (ticket.targetAgentId() != targetAgentId) return;
-        ClientSession target = connections.byAgent(targetAgentId);
-        if (target == null) return;
-
-        long ws = p.getLong("workspaceId", 0);
-        if (ticket.workspaceId() != ws || ticket.fileId() != p.getLong("fileId", 0) || ticket.version() != p.getLong("version", 0)) return;
-        if (!db.isMember(target.userId(), ws) && !target.isAdmin()) return;
-        Path cached = Files.createTempFile("pbl4sync-relay-", ".tmp");
-        Files.copy(received.payloadPath(), cached, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        Packet deliver = Packet.event(FILE_DELIVER)
-                .with("workspaceId", ws).with("path", sanitizeRelativePath(p.get("path")))
-                .with("fileId", p.get("fileId")).with("version", p.get("version"))
-                .with("checksum", p.get("checksum")).with("size", Files.size(cached))
-                .with("conflict", p.getBoolean("conflict", false));
-        sendAndDelete(target, deliver, cached);
-    }
 
     private void syncReport(ClientSession s, Packet p) throws Exception {
         List<Map<String, String>> localRows = TableCodec.decode(p.get("rows"));
@@ -768,8 +740,8 @@ public class ServerCore implements AutoCloseable {
                         .with("message", "Local state is newer than server metadata; refusing automatic overwrite"));
                 if (requestCurrentReplica(s, f, true)) actions++;
             } else {
-                s.send(Packet.event(CONFLICT_NOTICE).with("workspaceId", ws).with("path", path).with("message", "Local and server versions both changed"));
-                if (requestCurrentReplica(s, f, true)) actions++;
+                // Client tự phát hiện file có bị sửa không và tạo bản xung đột nếu cần
+                if (requestCurrentReplica(s, f, false)) actions++;
             }
         }
 
@@ -786,30 +758,41 @@ public class ServerCore implements AutoCloseable {
         s.send(p.response(SYNC_REPORT_RESULT).with("success", true).with("actions", actions));
     }
 
-    private boolean requestCurrentReplica(ClientSession target, Map<String, String> file, boolean conflict) throws Exception {
+    private boolean requestCurrentReplica(ClientSession target, Map<String, String> file,
+                                          boolean conflict) throws Exception {
         long fileId = parseLong(file.get("id"), 0);
         long version = parseLong(file.get("version"), 0);
-        for (Long agentId : db.replicaAgents(fileId, version)) {
-            ClientSession source = connections.byAgent(agentId);
-            if (source == null || source.agentId() == target.agentId()) continue;
-            String ticketId = UUID.randomUUID().toString();
-            relayTickets.put(ticketId, new RelayTicket(ticketId, source.agentId(), target.agentId(), fileId, version, parseLong(file.get("workspace_id"),0), System.currentTimeMillis()+120_000));
-            Packet fetch = Packet.event(FILE_FETCH_REQUEST)
-                    .with("ticket", ticketId)
-                    .with("targetAgentId", target.agentId())
-                    .with("workspaceId", file.get("workspace_id"))
-                    .with("path", file.get("relative_path"))
-                    .with("fileId", fileId)
-                    .with("version", version)
-                    .with("checksum", file.get("checksum"))
-                    .with("size", file.get("size"))
-                    .with("conflict", conflict);
-            source.send(fetch);
-            return true;
+        long size = parseLong(file.get("size"), 0);
+
+        Path assembled = null;
+        try {
+            ChunkManifest manifest = chunkStore.loadManifest(fileId, version, size);
+            assembled = Files.createTempFile("pbl4sync-current-", ".tmp");
+            manifest.assembleTo(assembled, hash -> {
+                try {
+                    return chunkStore.loadChunk(hash);
+                } catch (SQLException e) {
+                    throw new IllegalStateException("Unable to load chunk " + hash, e);
+                }
+            });
+        } catch (Exception e) {
+            if (assembled != null) Files.deleteIfExists(assembled);
+            log("Cannot rebuild " + file.get("relative_path") + ": " + e.getMessage());
+            target.send(Packet.event(NOTIFICATION).with("level", "WARN")
+                    .with("message", "Cannot sync " + file.get("relative_path") + ": stored data is incomplete"));
+            return false;
         }
-        target.send(Packet.event(NOTIFICATION).with("level", "WARN").with("message",
-                "Cannot sync " + file.get("relative_path") + ": no online Agent currently holds version " + version));
-        return false;
+
+        Packet deliver = Packet.event(FILE_DELIVER)
+                .with("workspaceId", file.get("workspace_id"))
+                .with("path", file.get("relative_path"))
+                .with("fileId", fileId)
+                .with("version", version)
+                .with("checksum", file.get("checksum"))
+                .with("size", size)
+                .with("conflict", conflict);
+        sendAndDelete(target, deliver, assembled);
+        return true;
     }
 
     private void broadcastToWorkspace(long workspaceId, Packet packet, Path payload, long excludeAgentId) throws Exception {
@@ -913,7 +896,6 @@ public class ServerCore implements AutoCloseable {
     }
 
     private record PendingChunk(int size, long expiresAt) { }
-    private record RelayTicket(String id, long sourceAgentId, long targetAgentId, long fileId, long version, long workspaceId, long expiresAt) { }
 
     @Override public void close() { stop(); }
 }

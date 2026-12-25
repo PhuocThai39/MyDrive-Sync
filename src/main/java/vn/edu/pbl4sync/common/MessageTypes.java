@@ -38,8 +38,6 @@ public final class MessageTypes {
     public static final String FILE_DELIVER = "FILE_DELIVER";
     public static final String FILE_DELETE = "FILE_DELETE";
     public static final String FILE_APPLIED = "FILE_APPLIED";
-    public static final String FILE_RELAY_UPLOAD = "FILE_RELAY_UPLOAD";
-    public static final String FILE_FETCH_REQUEST = "FILE_FETCH_REQUEST";
     public static final String FILE_UPLOAD_REQUEST = "FILE_UPLOAD_REQUEST";
     public static final String FILE_EVENT_RESULT = "FILE_EVENT_RESULT";
     public static final String CHUNK_QUERY = "CHUNK_QUERY";

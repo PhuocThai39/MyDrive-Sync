@@ -903,13 +903,6 @@ public class Database implements AutoCloseable {
             """, fileId, agentId, version, checksum);
     }
 
-    public List<Long> replicaAgents(long fileId, long version) throws SQLException {
-        List<Long> result = new ArrayList<>();
-        for (Map<String, String> row : query("SELECT agent_id FROM file_replicas WHERE file_id=? AND version=? ORDER BY last_seen DESC", fileId, version)) {
-            result.add(Long.parseLong(row.get("agent_id")));
-        }
-        return result;
-    }
 
     public List<Map<String, String>> filesForUser(long userId, boolean admin) throws SQLException {
         if (admin) {

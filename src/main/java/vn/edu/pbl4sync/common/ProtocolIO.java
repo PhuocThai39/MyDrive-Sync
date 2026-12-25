@@ -79,7 +79,7 @@ public final class ProtocolIO {
 
     private static boolean requiresPayloadFile(Packet packet) {
         return switch (packet.type()) {
-            case MessageTypes.FILE_DELIVER, MessageTypes.FILE_RELAY_UPLOAD -> true;
+            case MessageTypes.FILE_DELIVER -> true;
             case MessageTypes.FILE_EVENT -> {
                 String action = packet.get("action");
                 yield "CREATE".equalsIgnoreCase(action) || "MODIFY".equalsIgnoreCase(action);
