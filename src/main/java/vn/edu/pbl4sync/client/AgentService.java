@@ -404,7 +404,6 @@ public class AgentService implements AutoCloseable {
             switch (p.type()) {
                 case FILE_DELIVER -> applyDeliveredFile(p, rp.payloadPath());
                 case FILE_DELETE -> applyDelete(p);
-                case FILE_FETCH_REQUEST -> workers.submit(() -> relayFile(p));
                 case FILE_UPLOAD_REQUEST -> workers.submit(() -> {
                     try {
                         uploadLocalChange(p.getLong("workspaceId", 0), p.get("path"), p.get("action"));
@@ -588,32 +587,6 @@ public class AgentService implements AutoCloseable {
         // Keep a tombstone version instead of removing local state completely.
         state.put(ws, rel, incomingVersion, "");
         notify("INFO", rel + " deleted by synchronization (v" + incomingVersion + ")");
-    }
-
-    private void relayFile(Packet p) {
-        try {
-            long ws = p.getLong("workspaceId", 0);
-            Map<String, String> workspace = workspace(ws);
-            if (workspace == null)
-                return;
-            Path file = safeResolve(workspaceDir(workspace), p.get("path"));
-            if (!Files.isRegularFile(file)) {
-                notify("WARN", "Server requested a replica that is missing locally: " + p.get("path"));
-                return;
-            }
-            Packet relay = Packet.event(FILE_RELAY_UPLOAD)
-                    .with("ticket", p.get("ticket"))
-                    .with("targetAgentId", p.get("targetAgentId"))
-                    .with("workspaceId", ws)
-                    .with("path", p.get("path"))
-                    .with("fileId", p.get("fileId"))
-                    .with("version", p.get("version"))
-                    .with("checksum", p.get("checksum"))
-                    .with("conflict", p.getBoolean("conflict", false));
-            network.send(relay, file);
-        } catch (Exception e) {
-            notify("ERROR", "Replica relay failed: " + e.getMessage());
-        }
     }
 
     public Path workspaceDir(long workspaceId) {
