@@ -101,16 +101,20 @@ public class ServerCore implements AutoCloseable {
     private ChunkStore chunkStore;
     private final ConcurrentMap<ClientSession, ConcurrentMap<String, PendingChunk>> pendingChunkUploads = new ConcurrentHashMap<>();
 
-    public ServerCore(ServerConfig config) { this.config = config; }
+    public ServerCore(ServerConfig config) {
+        this.config = config;
+    }
 
     public synchronized void start() throws Exception {
-        if (running) return;
+        if (running)
+            return;
         tlsContext = TlsSupport.serverContext();
-        db = new Database(config.dbUrl(), config.dbUser(), config.dbPassword(), config.dbPoolSize(), config.dbConnectionProperties(), config.initialAdminPassword());
+        db = new Database(config.dbUrl(), config.dbUser(), config.dbPassword(), config.dbPoolSize(),
+                config.dbConnectionProperties(), config.initialAdminPassword());
         chunkStore = new ChunkStore(db);
         clientPool = Executors.newFixedThreadPool(config.clientThreads());
         transferPool = Executors.newFixedThreadPool(config.transferThreads());
-        SSLServerSocket tlsServerSocket = (SSLServerSocket)tlsContext.getServerSocketFactory()
+        SSLServerSocket tlsServerSocket = (SSLServerSocket) tlsContext.getServerSocketFactory()
                 .createServerSocket(config.port());
         TlsSupport.configureServerSocket(tlsServerSocket);
         serverSocket = tlsServerSocket;
@@ -134,7 +138,8 @@ public class ServerCore implements AutoCloseable {
                 socket.setTcpNoDelay(true);
                 clientPool.submit(new ClientHandler(this, socket));
             } catch (IOException e) {
-                if (running) log("Accept error: " + e.getMessage());
+                if (running)
+                    log("Accept error: " + e.getMessage());
             }
         }
     }
@@ -168,7 +173,7 @@ public class ServerCore implements AutoCloseable {
             case CHUNK_UPLOAD -> chunkUpload(session, received);
             case FILE_EVENT -> fileEvent(session, received);
             case FILE_ROLLBACK_REQUEST -> rollbackFile(session, p);
-            case FILE_APPLIED -> fileApplied(session, p);           
+            case FILE_APPLIED -> fileApplied(session, p);
             case SYNC_REPORT -> syncReport(session, p);
             default -> session.send(p.response(ERROR).with("message", "Unknown message type: " + p.type()));
         }
@@ -177,7 +182,8 @@ public class ServerCore implements AutoCloseable {
     private void login(ClientSession s, Packet p) throws Exception {
         Map<String, String> user = db.authenticate(p.get("username"), p.get("password").toCharArray());
         if (user == null) {
-            s.send(p.response(LOGIN_RESPONSE).with("success", false).with("message", "Invalid username/password or account disabled"));
+            s.send(p.response(LOGIN_RESPONSE).with("success", false).with("message",
+                    "Invalid username/password or account disabled"));
             return;
         }
         long userId = Long.parseLong(user.get("id"));
@@ -203,7 +209,8 @@ public class ServerCore implements AutoCloseable {
     }
 
     private void listWorkspaces(ClientSession s, Packet p) throws Exception {
-        s.send(p.response(LIST_WORKSPACES_RESPONSE).with("rows", TableCodec.encode(db.listWorkspaces(s.userId(), s.isAdmin()))));
+        s.send(p.response(LIST_WORKSPACES_RESPONSE).with("rows",
+                TableCodec.encode(db.listWorkspaces(s.userId(), s.isAdmin()))));
     }
 
     private void listFiles(ClientSession s, Packet p) throws Exception {
@@ -214,9 +221,11 @@ public class ServerCore implements AutoCloseable {
 
     private void listFileVersions(ClientSession s, Packet p) throws Exception {
         long fileId = p.getLong("fileId", 0);
-        if (fileId <= 0) throw new IllegalArgumentException("Invalid file ID");
+        if (fileId <= 0)
+            throw new IllegalArgumentException("Invalid file ID");
         Map<String, String> file = db.findFileById(fileId);
-        if (file == null) throw new IllegalArgumentException("File does not exist");
+        if (file == null)
+            throw new IllegalArgumentException("File does not exist");
         long workspaceId = parseLong(file.get("workspace_id"), 0);
         requireRead(s, workspaceId);
         s.send(p.response(FILE_VERSIONS_RESPONSE)
@@ -225,7 +234,8 @@ public class ServerCore implements AutoCloseable {
 
     private void listMembers(ClientSession s, Packet p) throws Exception {
         long ws = p.getLong("workspaceId", 0);
-        if (!s.isAdmin() && !db.isMember(s.userId(), ws)) throw new SecurityException("Not a workspace member");
+        if (!s.isAdmin() && !db.isMember(s.userId(), ws))
+            throw new SecurityException("Not a workspace member");
         s.send(p.response(LIST_MEMBERS_RESPONSE).with("rows", TableCodec.encode(db.listMembers(ws))));
     }
 
@@ -241,15 +251,18 @@ public class ServerCore implements AutoCloseable {
 
     private void listActivity(ClientSession s, Packet p) throws Exception {
         Long ws = p.get("workspaceId").isBlank() ? null : p.getLong("workspaceId", 0);
-        if (ws != null && !s.isAdmin() && !db.isMember(s.userId(), ws)) throw new SecurityException("Not a workspace member");
-        s.send(p.response(LIST_ACTIVITY_RESPONSE).with("rows", TableCodec.encode(db.listActivities(s.userId(), s.isAdmin(), ws, p.getInt("limit", 200)))));
+        if (ws != null && !s.isAdmin() && !db.isMember(s.userId(), ws))
+            throw new SecurityException("Not a workspace member");
+        s.send(p.response(LIST_ACTIVITY_RESPONSE).with("rows",
+                TableCodec.encode(db.listActivities(s.userId(), s.isAdmin(), ws, p.getInt("limit", 200)))));
     }
 
     private void createUser(ClientSession s, Packet p) throws Exception {
         requireAdmin(s);
         String username = p.get("username").trim();
         String password = p.get("password");
-        if (username.isBlank() || password.length() < 4) throw new IllegalArgumentException("Username required and password must have at least 4 characters");
+        if (username.isBlank() || password.length() < 4)
+            throw new IllegalArgumentException("Username required and password must have at least 4 characters");
         long id = db.createUser(username, password.toCharArray(), p.get("role").isBlank() ? "USER" : p.get("role"));
         db.logActivity(s.userId(), null, "CREATE_USER", "Created user " + username);
         s.send(p.response(OK).with("id", id));
@@ -259,7 +272,9 @@ public class ServerCore implements AutoCloseable {
         requireAdmin(s);
         long targetUser = p.getLong("userId", 0);
         db.setUserStatus(targetUser, p.get("status"));
-        if ("DISABLED".equalsIgnoreCase(p.get("status"))) for (ClientSession c : connections.byUser(targetUser)) c.close();
+        if ("DISABLED".equalsIgnoreCase(p.get("status")))
+            for (ClientSession c : connections.byUser(targetUser))
+                c.close();
         db.logActivity(s.userId(), null, "USER_STATUS", "User " + p.get("userId") + " -> " + p.get("status"));
         s.send(p.response(OK));
     }
@@ -276,7 +291,8 @@ public class ServerCore implements AutoCloseable {
         long ws = p.getLong("workspaceId", 0);
         requireWorkspaceManager(s, ws);
         db.addMember(ws, p.get("username"), "MEMBER",
-                p.getBoolean("read", true), p.getBoolean("write", false), p.getBoolean("modify", false), p.getBoolean("delete", false));
+                p.getBoolean("read", true), p.getBoolean("write", false), p.getBoolean("modify", false),
+                p.getBoolean("delete", false));
         db.logActivity(s.userId(), ws, "ADD_MEMBER", p.get("username"));
         s.send(p.response(OK));
         notifyWorkspace(ws, "Workspace membership changed", -1);
@@ -287,7 +303,8 @@ public class ServerCore implements AutoCloseable {
         long ws = p.getLong("workspaceId", 0);
         requireWorkspaceManager(s, ws);
         long targetUserId = p.getLong("userId", 0);
-        if ("LEADER".equalsIgnoreCase(db.memberRole(ws, targetUserId))) throw new IllegalArgumentException("Leader permissions cannot be reduced");
+        if ("LEADER".equalsIgnoreCase(db.memberRole(ws, targetUserId)))
+            throw new IllegalArgumentException("Leader permissions cannot be reduced");
         db.updatePermissions(ws, targetUserId, p.getBoolean("read", true), p.getBoolean("write", false),
                 p.getBoolean("modify", false), p.getBoolean("delete", false));
         db.logActivity(s.userId(), ws, "UPDATE_PERMISSION", "user=" + p.get("userId"));
@@ -303,7 +320,6 @@ public class ServerCore implements AutoCloseable {
         notifyWorkspace(ws, "Workspace membership changed", -1);
         broadcastWorkspacesChanged();
     }
-
 
     private void changeLeader(ClientSession s, Packet p) throws Exception {
         requireAdmin(s);
@@ -331,12 +347,15 @@ public class ServerCore implements AutoCloseable {
         String path = sanitizeRelativePath(p.get("path"));
         Map<String, String> existingFile = db.findFile(ws, path);
         String permission;
-        if ("DELETE".equals(action)) permission = "DELETE";
+        if ("DELETE".equals(action))
+            permission = "DELETE";
         else if ("CREATE".equals(action) || "MODIFY".equals(action)) {
             boolean existsActive = existingFile != null && !truthy(existingFile.get("deleted"));
             permission = existsActive ? "MODIFY" : "WRITE";
-        } else throw new IllegalArgumentException("Invalid file action");
-        if (!db.hasPermission(s.userId(), s.isAdmin(), ws, permission)) throw new SecurityException("Permission denied: " + permission);
+        } else
+            throw new IllegalArgumentException("Invalid file action");
+        if (!db.hasPermission(s.userId(), s.isAdmin(), ws, permission))
+            throw new SecurityException("Permission denied: " + permission);
 
         boolean deleted = "DELETE".equals(action);
         long baseVersion = p.getLong("baseVersion", 0);
@@ -349,7 +368,8 @@ public class ServerCore implements AutoCloseable {
         long size = 0;
         String checksum = "";
         if (!deleted) {
-            if (received.payloadPath() == null) throw new IllegalArgumentException("File payload required");
+            if (received.payloadPath() == null)
+                throw new IllegalArgumentException("File payload required");
             size = Files.size(received.payloadPath());
             checksum = HashUtil.sha256(received.payloadPath());
             cached = Files.createTempFile("pbl4sync-relay-", ".tmp");
@@ -358,7 +378,8 @@ public class ServerCore implements AutoCloseable {
 
         Map<String, String> file = db.applyFileChange(ws, path, size, checksum, s.userId(), baseVersion, deleted);
         if (truthy(file.get("conflict"))) {
-            if (cached != null) Files.deleteIfExists(cached);
+            if (cached != null)
+                Files.deleteIfExists(cached);
             s.send(p.response(FILE_EVENT_RESULT)
                     .with("success", false)
                     .with("conflict", true)
@@ -373,23 +394,28 @@ public class ServerCore implements AutoCloseable {
 
         long fileId = Long.parseLong(file.get("id"));
         long version = Long.parseLong(file.get("version"));
-        if (!deleted) db.markReplica(fileId, s.agentId(), version, checksum);
+        if (!deleted)
+            db.markReplica(fileId, s.agentId(), version, checksum);
         db.logActivity(s.userId(), ws, action, path + " v" + version);
 
-        Packet result = p.response(FILE_EVENT_RESULT).with("success", true).with("fileId", fileId).with("version", version)
+        Packet result = p.response(FILE_EVENT_RESULT).with("success", true).with("fileId", fileId)
+                .with("version", version)
                 .with("checksum", checksum).with("size", size).with("path", path).with("workspaceId", ws);
         s.send(result);
 
         if (deleted) {
-            Packet del = Packet.event(FILE_DELETE).with("workspaceId", ws).with("path", path).with("fileId", fileId).with("version", version);
+            Packet del = Packet.event(FILE_DELETE).with("workspaceId", ws).with("path", path).with("fileId", fileId)
+                    .with("version", version);
             broadcastToWorkspace(ws, del, null, s.agentId());
         } else {
-            Packet deliver = Packet.event(FILE_DELIVER).with("workspaceId", ws).with("path", path).with("fileId", fileId)
+            Packet deliver = Packet.event(FILE_DELIVER).with("workspaceId", ws).with("path", path)
+                    .with("fileId", fileId)
                     .with("version", version).with("checksum", checksum).with("size", size).with("conflict", false);
             broadcastToWorkspace(ws, deliver, cached, s.agentId());
             cached = null;
         }
-        if (cached != null) Files.deleteIfExists(cached);
+        if (cached != null)
+            Files.deleteIfExists(cached);
     }
 
     private void chunkQuery(ClientSession s, Packet p) throws Exception {
@@ -408,13 +434,18 @@ public class ServerCore implements AutoCloseable {
 
         long baseVersion = requireNonNegativeLong(p, "baseVersion");
         long size = requireNonNegativeLong(p, "size");
-        if (existing == null && baseVersion != 0) throw new IllegalArgumentException("baseVersion must be 0 for a new file");
-        if (existing != null && baseVersion != parseLong(existing.get("version"), -1)) {
-            throw new IllegalArgumentException("File version conflict; request a fresh sync state");
+        long currentVersion = existing == null ? 0 : parseLong(existing.get("version"), -1);
+        if (baseVersion != currentVersion) {
+            s.send(p.response(FILE_EVENT_RESULT)
+                    .with("success", false)
+                    .with("conflict", true)
+                    .with("currentVersion", currentVersion));
+            return;
         }
         requireHash(p.get("checksum"), "File checksum");
         ChunkManifest manifest = parseRequestManifest(p);
-        if (manifest.totalSize() != size) throw new IllegalArgumentException("Manifest size does not match size");
+        if (manifest.totalSize() != size)
+            throw new IllegalArgumentException("Manifest size does not match size");
         validateManifestHashSizes(manifest);
 
         Set<String> missing = chunkStore.missingHashes(manifest.allHashes());
@@ -425,12 +456,15 @@ public class ServerCore implements AutoCloseable {
         }
 
         long expiresAt = System.currentTimeMillis() + CHUNK_UPLOAD_TTL_MILLIS;
-        ConcurrentMap<String, PendingChunk> staged = pendingChunkUploads.computeIfAbsent(s, ignored -> new ConcurrentHashMap<>());
+        ConcurrentMap<String, PendingChunk> staged = pendingChunkUploads.computeIfAbsent(s,
+                ignored -> new ConcurrentHashMap<>());
         staged.clear();
         for (ChunkManifest.Entry chunk : manifest.chunks()) {
-            if (missing.contains(chunk.hash())) staged.put(chunk.hash(), new PendingChunk(chunk.length(), expiresAt));
+            if (missing.contains(chunk.hash()))
+                staged.put(chunk.hash(), new PendingChunk(chunk.length(), expiresAt));
         }
-        if (staged.isEmpty()) pendingChunkUploads.remove(s, staged);
+        if (staged.isEmpty())
+            pendingChunkUploads.remove(s, staged);
 
         s.send(p.response(CHUNK_QUERY_RESULT)
                 .with("missingHashes", missingHashes)
@@ -441,7 +475,8 @@ public class ServerCore implements AutoCloseable {
         Packet p = received.packet();
         String hash = requireHash(p.get("hash"), "Chunk hash").toLowerCase(Locale.ROOT);
         int size = p.getInt("size", -1);
-        if (size <= 0 || size > RabinChunker.MAX_SIZE) throw new IllegalArgumentException("Invalid chunk size");
+        if (size <= 0 || size > RabinChunker.MAX_SIZE)
+            throw new IllegalArgumentException("Invalid chunk size");
         if (received.payloadPath() == null || received.payloadLength() <= 0) {
             throw new IllegalArgumentException("Chunk payload required");
         }
@@ -452,25 +487,30 @@ public class ServerCore implements AutoCloseable {
         ConcurrentMap<String, PendingChunk> staged = pendingChunkUploads.get(s);
         PendingChunk pending = staged == null ? null : staged.get(hash);
         if (pending == null || pending.expiresAt() < System.currentTimeMillis()) {
-            if (staged != null && pending != null) staged.remove(hash, pending);
+            if (staged != null && pending != null)
+                staged.remove(hash, pending);
             throw new IllegalArgumentException("Chunk was not requested or upload authorization expired");
         }
-        if (pending.size() != size) throw new IllegalArgumentException("Chunk size differs from CHUNK_QUERY manifest");
+        if (pending.size() != size)
+            throw new IllegalArgumentException("Chunk size differs from CHUNK_QUERY manifest");
 
         byte[] content = Files.readAllBytes(received.payloadPath());
         chunkStore.saveChunk(hash, size, content);
         staged.remove(hash, pending);
-        if (staged.isEmpty()) pendingChunkUploads.remove(s, staged);
+        if (staged.isEmpty())
+            pendingChunkUploads.remove(s, staged);
         s.send(p.response(OK).with("hash", hash).with("size", size));
     }
 
     private void fileEventChunked(ClientSession s, ReceivedPacket received, long ws, String path,
-                                  String action, long baseVersion) throws Exception {
+            String action, long baseVersion) throws Exception {
         Packet p = received.packet();
-        if (received.payloadLength() != 0) throw new IllegalArgumentException("Chunked FILE_EVENT must not include a file payload");
+        if (received.payloadLength() != 0)
+            throw new IllegalArgumentException("Chunked FILE_EVENT must not include a file payload");
         ChunkManifest manifest = parseRequestManifest(p);
         long size = requireNonNegativeLong(p, "size");
-        if (manifest.totalSize() != size) throw new IllegalArgumentException("Manifest size does not match size");
+        if (manifest.totalSize() != size)
+            throw new IllegalArgumentException("Manifest size does not match size");
         validateManifestHashSizes(manifest);
         String checksum = requireHash(p.get("checksum"), "File checksum").toLowerCase(Locale.ROOT);
 
@@ -484,7 +524,8 @@ public class ServerCore implements AutoCloseable {
                     throw new IllegalStateException("Unable to load required chunk " + hash, e);
                 }
             });
-            if (Files.size(assembled) != size) throw new IllegalArgumentException("Assembled file size does not match manifest");
+            if (Files.size(assembled) != size)
+                throw new IllegalArgumentException("Assembled file size does not match manifest");
             String assembledChecksum = HashUtil.sha256(assembled);
             if (!assembledChecksum.equalsIgnoreCase(checksum)) {
                 throw new IllegalArgumentException("Assembled file SHA-256 does not match FILE_EVENT checksum");
@@ -512,12 +553,14 @@ public class ServerCore implements AutoCloseable {
             s.send(p.response(FILE_EVENT_RESULT).with("success", true).with("fileId", fileId).with("version", version)
                     .with("checksum", checksum).with("size", size).with("path", path).with("workspaceId", ws));
 
-            Packet deliver = Packet.event(FILE_DELIVER).with("workspaceId", ws).with("path", path).with("fileId", fileId)
+            Packet deliver = Packet.event(FILE_DELIVER).with("workspaceId", ws).with("path", path)
+                    .with("fileId", fileId)
                     .with("version", version).with("checksum", checksum).with("size", size).with("conflict", false);
             broadcastToWorkspace(ws, deliver, assembled, s.agentId());
             handedToBroadcast = true;
         } finally {
-            if (!handedToBroadcast) Files.deleteIfExists(assembled);
+            if (!handedToBroadcast)
+                Files.deleteIfExists(assembled);
         }
     }
 
@@ -534,7 +577,8 @@ public class ServerCore implements AutoCloseable {
                 throw new IllegalArgumentException("Invalid file or source version");
             }
             Map<String, String> current = db.findFileById(fileId);
-            if (current == null) throw new IllegalArgumentException("File does not exist");
+            if (current == null)
+                throw new IllegalArgumentException("File does not exist");
             long ws = parseLong(current.get("workspace_id"), 0);
             String path = sanitizeRelativePath(current.get("relative_path"));
             if (!db.hasPermission(s.userId(), s.isAdmin(), ws, "READ")) {
@@ -603,7 +647,8 @@ public class ServerCore implements AutoCloseable {
                             + " version=" + newVersion + ": " + e.getMessage());
                 }
             } else {
-                Packet deliver = Packet.event(FILE_DELIVER).with("workspaceId", ws).with("path", path).with("fileId", fileId)
+                Packet deliver = Packet.event(FILE_DELIVER).with("workspaceId", ws).with("path", path)
+                        .with("fileId", fileId)
                         .with("version", newVersion).with("checksum", checksum).with("size", restoredSize)
                         .with("rollbackFromVersion", sourceVersion).with("operation", "ROLLBACK")
                         .with("manifest", restoredManifest).with("conflict", false);
@@ -627,7 +672,8 @@ public class ServerCore implements AutoCloseable {
                     + " reason=" + e.getMessage());
             throw e;
         } finally {
-            if (!handedToBroadcast && assembled != null) Files.deleteIfExists(assembled);
+            if (!handedToBroadcast && assembled != null)
+                Files.deleteIfExists(assembled);
         }
     }
 
@@ -641,7 +687,8 @@ public class ServerCore implements AutoCloseable {
     }
 
     private String requireHash(String hash, String label) {
-        if (hash == null || !SHA256.matcher(hash).matches()) throw new IllegalArgumentException(label + " must be a 64-character SHA-256 hash");
+        if (hash == null || !SHA256.matcher(hash).matches())
+            throw new IllegalArgumentException(label + " must be a 64-character SHA-256 hash");
         return hash;
     }
 
@@ -649,7 +696,8 @@ public class ServerCore implements AutoCloseable {
         String raw = p.get(field);
         try {
             long value = Long.parseLong(raw);
-            if (value < 0) throw new NumberFormatException();
+            if (value < 0)
+                throw new NumberFormatException();
             return value;
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Invalid non-negative " + field);
@@ -669,21 +717,25 @@ public class ServerCore implements AutoCloseable {
     private void fileApplied(ClientSession s, Packet p) throws Exception {
         long fileId = p.getLong("fileId", 0);
         Map<String, String> file = db.findFileById(fileId);
-        if (file == null) return;
+        if (file == null)
+            return;
         long ws = parseLong(file.get("workspace_id"), 0);
-        if (!s.isAdmin() && !db.hasPermission(s.userId(), false, ws, "READ")) return;
-        if (parseLong(file.get("version"), -1) != p.getLong("version", -2)) return;
-        if (!Objects.equals(file.getOrDefault("checksum", ""), p.get("checksum"))) return;
+        if (!s.isAdmin() && !db.hasPermission(s.userId(), false, ws, "READ"))
+            return;
+        if (parseLong(file.get("version"), -1) != p.getLong("version", -2))
+            return;
+        if (!Objects.equals(file.getOrDefault("checksum", ""), p.get("checksum")))
+            return;
         db.markReplica(fileId, s.agentId(), p.getLong("version", 0), p.get("checksum"));
     }
-
 
     private void syncReport(ClientSession s, Packet p) throws Exception {
         List<Map<String, String>> localRows = TableCodec.decode(p.get("rows"));
         Map<String, Map<String, String>> local = new HashMap<>();
         for (Map<String, String> r : localRows) {
             long ws = parseLong(r.get("workspace_id"), 0);
-            if (!s.isAdmin() && !db.isMember(s.userId(), ws)) continue;
+            if (!s.isAdmin() && !db.isMember(s.userId(), ws))
+                continue;
             String path = sanitizeRelativePath(r.getOrDefault("path", ""));
             local.put(ws + "|" + path, r);
         }
@@ -703,14 +755,16 @@ public class ServerCore implements AutoCloseable {
 
             if (deleted) {
                 if (l != null) {
-                    s.send(Packet.event(FILE_DELETE).with("workspaceId", ws).with("path", path).with("fileId", f.get("id")).with("version", serverVersion));
+                    s.send(Packet.event(FILE_DELETE).with("workspaceId", ws).with("path", path)
+                            .with("fileId", f.get("id")).with("version", serverVersion));
                     actions++;
                 }
                 continue;
             }
 
             if (l == null) {
-                if (requestCurrentReplica(s, f, false)) actions++;
+                if (requestCurrentReplica(s, f, false))
+                    actions++;
                 continue;
             }
 
@@ -718,7 +772,8 @@ public class ServerCore implements AutoCloseable {
             long knownVersion = parseLong(l.get("known_version"), 0);
             if (Objects.equals(localChecksum, f.getOrDefault("checksum", ""))) {
                 db.markReplica(parseLong(f.get("id"), 0), s.agentId(), serverVersion, localChecksum);
-                s.send(Packet.event(SYNC_STATE).with("workspaceId", ws).with("path", path).with("version", serverVersion).with("checksum", localChecksum));
+                s.send(Packet.event(SYNC_STATE).with("workspaceId", ws).with("path", path)
+                        .with("version", serverVersion).with("checksum", localChecksum));
             } else if (knownVersion == serverVersion) {
                 if (db.hasPermission(s.userId(), s.isAdmin(), ws, "MODIFY")) {
                     s.send(Packet.event(FILE_UPLOAD_REQUEST)
@@ -731,26 +786,31 @@ public class ServerCore implements AutoCloseable {
                             .with("workspaceId", ws)
                             .with("path", path)
                             .with("message", "Local file changed but this user has no MODIFY permission"));
-                    if (requestCurrentReplica(s, f, true)) actions++;
+                    if (requestCurrentReplica(s, f, true))
+                        actions++;
                 }
             } else if (knownVersion > serverVersion) {
                 s.send(Packet.event(CONFLICT_NOTICE)
                         .with("workspaceId", ws)
                         .with("path", path)
                         .with("message", "Local state is newer than server metadata; refusing automatic overwrite"));
-                if (requestCurrentReplica(s, f, true)) actions++;
+                if (requestCurrentReplica(s, f, true))
+                    actions++;
             } else {
                 // Client tự phát hiện file có bị sửa không và tạo bản xung đột nếu cần
-                if (requestCurrentReplica(s, f, false)) actions++;
+                if (requestCurrentReplica(s, f, false))
+                    actions++;
             }
         }
 
         for (Map.Entry<String, Map<String, String>> e : local.entrySet()) {
-            if (knownServerKeys.contains(e.getKey())) continue;
+            if (knownServerKeys.contains(e.getKey()))
+                continue;
             Map<String, String> l = e.getValue();
             long ws = parseLong(l.get("workspace_id"), 0);
             if (db.hasPermission(s.userId(), s.isAdmin(), ws, "WRITE")) {
-                s.send(Packet.event(FILE_UPLOAD_REQUEST).with("workspaceId", ws).with("path", l.get("path")).with("action", "CREATE"));
+                s.send(Packet.event(FILE_UPLOAD_REQUEST).with("workspaceId", ws).with("path", l.get("path"))
+                        .with("action", "CREATE"));
                 actions++;
             }
         }
@@ -759,7 +819,7 @@ public class ServerCore implements AutoCloseable {
     }
 
     private boolean requestCurrentReplica(ClientSession target, Map<String, String> file,
-                                          boolean conflict) throws Exception {
+            boolean conflict) throws Exception {
         long fileId = parseLong(file.get("id"), 0);
         long version = parseLong(file.get("version"), 0);
         long size = parseLong(file.get("size"), 0);
@@ -776,7 +836,8 @@ public class ServerCore implements AutoCloseable {
                 }
             });
         } catch (Exception e) {
-            if (assembled != null) Files.deleteIfExists(assembled);
+            if (assembled != null)
+                Files.deleteIfExists(assembled);
             log("Cannot rebuild " + file.get("relative_path") + ": " + e.getMessage());
             target.send(Packet.event(NOTIFICATION).with("level", "WARN")
                     .with("message", "Cannot sync " + file.get("relative_path") + ": stored data is incomplete"));
@@ -795,28 +856,46 @@ public class ServerCore implements AutoCloseable {
         return true;
     }
 
-    private void broadcastToWorkspace(long workspaceId, Packet packet, Path payload, long excludeAgentId) throws Exception {
+    private void broadcastToWorkspace(long workspaceId, Packet packet, Path payload, long excludeAgentId)
+            throws Exception {
         List<ClientSession> recipients = new ArrayList<>();
         for (Long userId : db.workspaceUserIds(workspaceId)) {
-            if (!db.hasPermission(userId, false, workspaceId, "READ")) continue;
+            if (!db.hasPermission(userId, false, workspaceId, "READ"))
+                continue;
             for (ClientSession s : connections.byUser(userId)) {
-                if (s.agentId() != excludeAgentId && s.isOpen()) recipients.add(s);
+                if (s.agentId() != excludeAgentId && s.isOpen())
+                    recipients.add(s);
             }
         }
         if (payload == null) {
             for (ClientSession r : recipients) {
-                transferPool.submit(() -> { try { r.send(packet); } catch (Exception e) { log("Send failed: " + e.getMessage()); } });
+                transferPool.submit(() -> {
+                    try {
+                        r.send(packet);
+                    } catch (Exception e) {
+                        log("Send failed: " + e.getMessage());
+                    }
+                });
             }
             return;
         }
-        if (recipients.isEmpty()) { Files.deleteIfExists(payload); return; }
+        if (recipients.isEmpty()) {
+            Files.deleteIfExists(payload);
+            return;
+        }
         AtomicInteger left = new AtomicInteger(recipients.size());
         for (ClientSession r : recipients) {
             transferPool.submit(() -> {
-                try { r.send(packet, payload); }
-                catch (Exception e) { log("File send failed to " + r.username() + ": " + e.getMessage()); }
-                finally {
-                    if (left.decrementAndGet() == 0) try { Files.deleteIfExists(payload); } catch (IOException ignored) { }
+                try {
+                    r.send(packet, payload);
+                } catch (Exception e) {
+                    log("File send failed to " + r.username() + ": " + e.getMessage());
+                } finally {
+                    if (left.decrementAndGet() == 0)
+                        try {
+                            Files.deleteIfExists(payload);
+                        } catch (IOException ignored) {
+                        }
                 }
             });
         }
@@ -824,38 +903,68 @@ public class ServerCore implements AutoCloseable {
 
     private void sendAndDelete(ClientSession target, Packet packet, Path payload) {
         transferPool.submit(() -> {
-            try { target.send(packet, payload); }
-            catch (Exception e) { log("Relay failed: " + e.getMessage()); }
-            finally { try { Files.deleteIfExists(payload); } catch (IOException ignored) { } }
+            try {
+                target.send(packet, payload);
+            } catch (Exception e) {
+                log("Relay failed: " + e.getMessage());
+            } finally {
+                try {
+                    Files.deleteIfExists(payload);
+                } catch (IOException ignored) {
+                }
+            }
         });
     }
 
     private void broadcastWorkspacesChanged() {
         for (ClientSession c : connections.all()) {
-            try { c.send(Packet.event(WORKSPACES_CHANGED)); } catch (Exception ignored) { }
+            try {
+                c.send(Packet.event(WORKSPACES_CHANGED));
+            } catch (Exception ignored) {
+            }
         }
     }
 
     private void notifyWorkspace(long ws, String message, long excludeAgent) throws Exception {
-        broadcastToWorkspace(ws, Packet.event(NOTIFICATION).with("level", "INFO").with("message", message), null, excludeAgent);
+        broadcastToWorkspace(ws, Packet.event(NOTIFICATION).with("level", "INFO").with("message", message), null,
+                excludeAgent);
     }
 
-    private void requireAdmin(ClientSession s) { if (!s.isAdmin()) throw new SecurityException("Admin only"); }
-    private void requireWorkspaceManager(ClientSession s, long ws) throws Exception {
-        if (!s.isAdmin() && !db.isLeader(s.userId(), ws)) throw new SecurityException("Leader/Admin only");
+    private void requireAdmin(ClientSession s) {
+        if (!s.isAdmin())
+            throw new SecurityException("Admin only");
     }
+
+    private void requireWorkspaceManager(ClientSession s, long ws) throws Exception {
+        if (!s.isAdmin() && !db.isLeader(s.userId(), ws))
+            throw new SecurityException("Leader/Admin only");
+    }
+
     private void requireRead(ClientSession s, long ws) throws Exception {
-        if (!db.hasPermission(s.userId(), s.isAdmin(), ws, "READ")) throw new SecurityException("Read permission denied");
+        if (!db.hasPermission(s.userId(), s.isAdmin(), ws, "READ"))
+            throw new SecurityException("Read permission denied");
     }
 
     private String sanitizeRelativePath(String raw) {
         String p = raw == null ? "" : raw.replace('\\', '/');
-        while (p.startsWith("/")) p = p.substring(1);
-        if (p.isBlank() || p.contains("../") || p.equals("..")) throw new IllegalArgumentException("Invalid path");
+        while (p.startsWith("/"))
+            p = p.substring(1);
+        if (p.isBlank() || p.contains("../") || p.equals(".."))
+            throw new IllegalArgumentException("Invalid path");
         return p;
     }
-    private boolean truthy(String s) { return "1".equals(s) || "true".equalsIgnoreCase(s); }
-    private long parseLong(String s, long fallback) { try { return Long.parseLong(s); } catch (Exception e) { return fallback; } }
+
+    private boolean truthy(String s) {
+        return "1".equals(s) || "true".equalsIgnoreCase(s);
+    }
+
+    private long parseLong(String s, long fallback) {
+        try {
+            return Long.parseLong(s);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
 
     public void onDisconnected(ClientSession s) {
         pendingChunkUploads.remove(s);
@@ -864,38 +973,68 @@ public class ServerCore implements AutoCloseable {
             try {
                 db.markAgentOffline(s.agentId());
                 db.logActivity(s.userId(), null, "LOGOUT", s.deviceName() + " disconnected");
-            } catch (Exception ignored) { }
+            } catch (Exception ignored) {
+            }
             log(s.username() + " disconnected (" + s.deviceName() + ")");
         }
     }
 
-    public void addLogListener(ServerLogListener l) { logListeners.add(l); }
-    public void removeLogListener(ServerLogListener l) { logListeners.remove(l); }
+    public void addLogListener(ServerLogListener l) {
+        logListeners.add(l);
+    }
+
+    public void removeLogListener(ServerLogListener l) {
+        logListeners.remove(l);
+    }
+
     public void log(String msg) {
         String line = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + "  " + msg;
         System.out.println(line);
-        for (ServerLogListener l : logListeners) l.onLog(line);
+        for (ServerLogListener l : logListeners)
+            l.onLog(line);
     }
 
-    public int onlineCount() { return connections.onlineCount(); }
-    public boolean isRunning() { return running; }
-    public int port() { return config.port(); }
+    public int onlineCount() {
+        return connections.onlineCount();
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    public int port() {
+        return config.port();
+    }
 
     public synchronized void stop() {
-        if (!running) return;
+        if (!running)
+            return;
         running = false;
-        try { serverSocket.close(); } catch (Exception ignored) { }
-        for (ClientSession s : connections.all()) s.close();
-        if (clientPool != null) clientPool.shutdownNow();
-        if (transferPool != null) transferPool.shutdownNow();
+        try {
+            serverSocket.close();
+        } catch (Exception ignored) {
+        }
+        for (ClientSession s : connections.all())
+            s.close();
+        if (clientPool != null)
+            clientPool.shutdownNow();
+        if (transferPool != null)
+            transferPool.shutdownNow();
         if (db != null) {
-            try { db.markAllAgentsOffline(); } catch (Exception ignored) { }
+            try {
+                db.markAllAgentsOffline();
+            } catch (Exception ignored) {
+            }
             db.close();
         }
         log("Server stopped");
     }
 
-    private record PendingChunk(int size, long expiresAt) { }
+    private record PendingChunk(int size, long expiresAt) {
+    }
 
-    @Override public void close() { stop(); }
+    @Override
+    public void close() {
+        stop();
+    }
 }

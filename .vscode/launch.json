@@ -3,6 +3,13 @@
   "configurations": [
     {
       "type": "java",
+      "name": "ClientMain",
+      "request": "launch",
+      "mainClass": "vn.edu.pbl4sync.client.ClientMain",
+      "projectName": "vn.edu-pbl4-company-sync"
+    },
+    {
+      "type": "java",
       "name": "Run Server",
       "request": "launch",
       "mainClass": "vn.edu.pbl4sync.server.ServerMain",

@@ -18,6 +18,7 @@ public class MainFrame extends JFrame {
     private final JLabel message = new JLabel("Ready");
     private final Map<String, Runnable> refreshers = new LinkedHashMap<>();
     private boolean warningPopupShown = false;
+    private final java.util.Queue<String> warnings = new java.util.ArrayDeque<>();
     private boolean errorPopupShown = false;
 
     public MainFrame(AgentService service) {
@@ -109,15 +110,20 @@ public class MainFrame extends JFrame {
             }
             errorPopupShown = true;
             JOptionPane.showMessageDialog(this, text, "Sync error", JOptionPane.ERROR_MESSAGE);
+            errorPopupShown = false;
             return;
         }
 
         if ("WARN".equalsIgnoreCase(level)) {
+            warnings.add(text);
             if (warningPopupShown) {
                 return;
             }
             warningPopupShown = true;
-            JOptionPane.showMessageDialog(this, text, "Sync warning", JOptionPane.WARNING_MESSAGE);
+            while (!warnings.isEmpty()) {
+                JOptionPane.showMessageDialog(this, warnings.poll(), "Sync warning", JOptionPane.WARNING_MESSAGE);
+            }
+            warningPopupShown = false;
         }
     }
 }

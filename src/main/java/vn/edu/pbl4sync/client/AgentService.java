@@ -19,6 +19,7 @@ public class AgentService implements AutoCloseable {
     private final ClientConfig config;
     private final NetworkClient network = new NetworkClient();
     private final Object chunkUploadLock = new Object();
+    private final Object applyLock = new Object();
     private final ExecutorService workers = Executors.newFixedThreadPool(6);
     private final ScheduledExecutorService syncScheduler = Executors.newSingleThreadScheduledExecutor();
     private final IgnoreRegistry ignore = new IgnoreRegistry();
@@ -223,6 +224,16 @@ public class AgentService implements AutoCloseable {
         Map<String, String> workspace = workspace(ws);
         if (workspace == null)
             return;
+        synchronized (applyLock) {
+            Path local = safeResolve(workspaceDir(workspace), path);
+            String known = state.checksum(ws, path);
+            if ("DELETE".equals(action)) {
+                if (known.isEmpty())
+                    return;
+            } else if (Files.isRegularFile(local) && HashUtil.sha256(local).equals(known)) {
+                return;
+            }
+        }
         if (!allowed(workspace, action)) {
             notify("WARN", "Permission denied locally for " + action + ": " + path);
             return;
@@ -253,7 +264,7 @@ public class AgentService implements AutoCloseable {
             return;
 
         if (r.getBoolean("conflict", false)) {
-            warnOnce("conflict-upload:" + ws + ":" + path,
+            warnOnce("conflict-upload:" + ws + ":" + path + ":" + r.get("currentVersion"),
                     path + " conflicted: local base v" + baseVersion + ", server is v" + r.get("currentVersion"));
             // Keep the local file/state untouched. A re-sync will preserve the dirty
             // local copy and restore the current canonical version from another Agent.
@@ -291,17 +302,23 @@ public class AgentService implements AutoCloseable {
                 .with("baseVersion", fileEvent.get("baseVersion"))
                 .with("manifest", manifestText);
         Packet queryResult = network.request(query, Duration.ofMinutes(2));
-        if (ERROR.equals(queryResult.type())) throw new IllegalStateException(queryResult.get("message"));
+        if (ERROR.equals(queryResult.type()))
+            throw new IllegalStateException(queryResult.get("message"));
+        if (FILE_EVENT_RESULT.equals(queryResult.type()) && queryResult.getBoolean("conflict", false)) {
+            return queryResult;
+        }
         if (!CHUNK_QUERY_RESULT.equals(queryResult.type())) {
             throw new IllegalStateException("Unexpected CHUNK_QUERY response: " + queryResult.type());
         }
 
         Map<String, RabinChunker.Chunk> chunksByHash = new HashMap<>();
-        for (RabinChunker.Chunk chunk : chunks) chunksByHash.putIfAbsent(chunk.hash(), chunk);
+        for (RabinChunker.Chunk chunk : chunks)
+            chunksByHash.putIfAbsent(chunk.hash(), chunk);
         Set<String> missingHashes = parseMissingHashes(queryResult.get("missingHashes"));
         for (String hash : missingHashes) {
             RabinChunker.Chunk chunk = chunksByHash.get(hash);
-            if (chunk == null) throw new IllegalStateException("Server requested a hash absent from the manifest: " + hash);
+            if (chunk == null)
+                throw new IllegalStateException("Server requested a hash absent from the manifest: " + hash);
             byte[] content = RabinChunker.readChunk(file, chunk.offset(), chunk.length());
             if (!hash.equals(sha256(content))) {
                 throw new IllegalStateException("File changed while uploading chunk " + hash);
@@ -312,7 +329,8 @@ public class AgentService implements AutoCloseable {
                 Files.write(payload, content, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
                 Packet upload = Packet.request(CHUNK_UPLOAD).with("hash", hash).with("size", chunk.length());
                 Packet uploadResult = network.request(upload, payload, Duration.ofMinutes(5));
-                if (ERROR.equals(uploadResult.type())) throw new IllegalStateException(uploadResult.get("message"));
+                if (ERROR.equals(uploadResult.type()))
+                    throw new IllegalStateException(uploadResult.get("message"));
                 if (!OK.equals(uploadResult.type())) {
                     throw new IllegalStateException("Unexpected CHUNK_UPLOAD response: " + uploadResult.type());
                 }
@@ -326,7 +344,8 @@ public class AgentService implements AutoCloseable {
         }
         fileEvent.with("checksum", checksum).with("size", size).with("manifest", manifestText);
         Packet result = network.request(fileEvent, Duration.ofMinutes(5));
-        if (ERROR.equals(result.type())) throw new IllegalStateException(result.get("message"));
+        if (ERROR.equals(result.type()))
+            throw new IllegalStateException(result.get("message"));
         if (!FILE_EVENT_RESULT.equals(result.type())) {
             throw new IllegalStateException("Unexpected FILE_EVENT response: " + result.type());
         }
@@ -334,7 +353,8 @@ public class AgentService implements AutoCloseable {
     }
 
     private Set<String> parseMissingHashes(String csv) {
-        if (csv == null || csv.isBlank()) return Set.of();
+        if (csv == null || csv.isBlank())
+            return Set.of();
         Set<String> hashes = new LinkedHashSet<>();
         for (String value : csv.split(",", -1)) {
             if (!value.matches("[0-9a-fA-F]{64}")) {
@@ -349,14 +369,19 @@ public class AgentService implements AutoCloseable {
         return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
     }
 
-    /** Requests a server-side rollback; the resulting FILE_DELIVER/FILE_DELETE event updates local state. */
+    /**
+     * Requests a server-side rollback; the resulting FILE_DELIVER/FILE_DELETE event
+     * updates local state.
+     */
     public Packet rollbackFile(long workspaceId, String relativePath, long fileId,
-                               long currentFileVersion, long sourceVersion, long totalSize) throws Exception {
-        if (workspace(workspaceId) == null) throw new IllegalArgumentException("Workspace not found");
+            long currentFileVersion, long sourceVersion, long totalSize) throws Exception {
+        if (workspace(workspaceId) == null)
+            throw new IllegalArgumentException("Workspace not found");
         if (fileId <= 0 || currentFileVersion <= 0 || sourceVersion <= 0 || totalSize < 0) {
             throw new IllegalArgumentException("Invalid file, source version, or size");
         }
-        if (!allowed(workspace(workspaceId), "MODIFY")) throw new SecurityException("No MODIFY permission");
+        if (!allowed(workspace(workspaceId), "MODIFY"))
+            throw new SecurityException("No MODIFY permission");
 
         Packet request = Packet.request(FILE_ROLLBACK_REQUEST)
                 .with("fileId", fileId)
@@ -364,8 +389,10 @@ public class AgentService implements AutoCloseable {
                 .with("baseVersion", currentFileVersion)
                 .with("totalSize", totalSize);
         Packet response = network.request(request, Duration.ofMinutes(5));
-        if (ERROR.equals(response.type())) throw new IllegalStateException(response.get("message"));
-        if (!OK.equals(response.type())) throw new IllegalStateException("Unexpected rollback response: " + response.type());
+        if (ERROR.equals(response.type()))
+            throw new IllegalStateException(response.get("message"));
+        if (!OK.equals(response.type()))
+            throw new IllegalStateException("Unexpected rollback response: " + response.type());
         return response;
     }
 
@@ -402,8 +429,16 @@ public class AgentService implements AutoCloseable {
         try {
             Packet p = rp.packet();
             switch (p.type()) {
-                case FILE_DELIVER -> applyDeliveredFile(p, rp.payloadPath());
-                case FILE_DELETE -> applyDelete(p);
+                case FILE_DELIVER -> {
+                    synchronized (applyLock) {
+                        applyDeliveredFile(p, rp.payloadPath());
+                    }
+                }
+                case FILE_DELETE -> {
+                    synchronized (applyLock) {
+                        applyDelete(p);
+                    }
+                }
                 case FILE_UPLOAD_REQUEST -> workers.submit(() -> {
                     try {
                         uploadLocalChange(p.getLong("workspaceId", 0), p.get("path"), p.get("action"));
@@ -434,7 +469,8 @@ public class AgentService implements AutoCloseable {
     }
 
     private void applyDeliveredFile(Packet p, Path tempPayload) throws Exception {
-        if (tempPayload == null) throw new IOException("Received FILE_DELIVER without a payload");
+        if (tempPayload == null)
+            throw new IOException("Received FILE_DELIVER without a payload");
         long ws = p.getLong("workspaceId", 0);
         Map<String, String> workspace = workspace(ws);
         if (workspace == null) {
@@ -461,9 +497,12 @@ public class AgentService implements AutoCloseable {
         boolean staleRemoteVersion = incomingVersion < knownVersion;
         boolean sameVersionDifferentContent = incomingVersion == knownVersion
                 && !Objects.equals(remoteChecksum, localChecksum) && !localChecksum.isBlank();
-        if (staleRemoteVersion || sameVersionDifferentContent) {
+        boolean forced = p.getBoolean("conflict", false);
+        if (!forced && staleRemoteVersion)
+            return;
+        if (!forced && sameVersionDifferentContent) {
             Files.createDirectories(target.getParent());
-            String key = "conflict-remote:" + ws + ":" + rel;
+            String key = "conflict-remote:" + ws + ":" + rel + ":" + incomingVersion;
             if (Files.isRegularFile(target)) {
                 createConflictCopy(ws, rel, target, incomingVersion);
                 warnOnce(key, "Conflict detected for " + rel
@@ -489,7 +528,7 @@ public class AgentService implements AutoCloseable {
             boolean conflict = p.getBoolean("conflict", false) || dirty;
             if (conflict && Files.isRegularFile(target)) {
                 createConflictCopy(ws, rel, target, incomingVersion);
-                warnOnce("conflict-local:" + ws + ":" + rel,
+                warnOnce("conflict-local:" + ws + ":" + rel + ":" + incomingVersion,
                         "Conflict copy created for " + rel
                                 + ". Local changes were preserved and the server version is waiting for resolution.");
             }
@@ -507,7 +546,7 @@ public class AgentService implements AutoCloseable {
             try {
                 // Suppress watcher events for both the staged file and its final path.
                 ignore.ignore(stagedPayload, 3000);
-                ignore.ignore(target, 3000);
+
                 try {
                     Files.move(stagedPayload, target, StandardCopyOption.ATOMIC_MOVE,
                             StandardCopyOption.REPLACE_EXISTING);
@@ -582,7 +621,6 @@ public class AgentService implements AutoCloseable {
             return;
         }
 
-        ignore.ignore(target, 3000);
         Files.deleteIfExists(target);
         // Keep a tombstone version instead of removing local state completely.
         state.put(ws, rel, incomingVersion, "");
@@ -718,9 +756,11 @@ public class AgentService implements AutoCloseable {
     }
 
     private void archiveCurrentIfClean(long workspaceId, String relativePath, Path currentFile) throws Exception {
-        if (!Files.isRegularFile(currentFile) || isLocalDirty(workspaceId, relativePath, currentFile)) return;
+        if (!Files.isRegularFile(currentFile) || isLocalDirty(workspaceId, relativePath, currentFile))
+            return;
         LocalBackupStore store = localBackupStore;
-        if (store == null) throw new IllegalStateException("Local backup store is not initialized");
+        if (store == null)
+            throw new IllegalStateException("Local backup store is not initialized");
         store.backupIfDifferent(workspaceId, relativePath, state.version(workspaceId, relativePath), currentFile);
     }
 
@@ -778,11 +818,7 @@ public class AgentService implements AutoCloseable {
                 Path file = safeResolve(workspaceDir(workspace), rel);
                 if (!Files.isRegularFile(file))
                     return;
-                if (isLocalDirty(ws, rel, file)) {
-                    uploadLocalChange(ws, rel, "MODIFY");
-                } else {
-                    syncNow();
-                }
+                syncNow();
             } catch (Exception e) {
                 warnOnce(key, "Deferred local upload for " + rel + " failed: " + e.getMessage());
                 scheduleLocalUploadRetry(key, ws, rel);
@@ -796,12 +832,7 @@ public class AgentService implements AutoCloseable {
     }
 
     private void notify(String level, String message) {
-        if ("WARN".equalsIgnoreCase(level)) {
-            String normalizedKey = "warn:" + level + ":" + message.replaceAll("\\d{8}_\\d{6}_\\d{3}", "<time>")
-                    .replaceAll("[_-]conflict_[A-Za-z0-9_-]+", "_conflict_");
-            if (!suppressedWarnings.add(normalizedKey))
-                return;
-        }
+
         notificationListener.accept(level, message);
     }
 

@@ -39,8 +39,10 @@ public final class ChunkStore {
     public Set<String> missingHashes(List<String> hashes) throws SQLException {
         Objects.requireNonNull(hashes, "hashes");
         Set<String> uniqueHashes = new LinkedHashSet<>();
-        for (String hash : hashes) uniqueHashes.add(normalizeHash(hash));
-        if (uniqueHashes.isEmpty()) return Set.of();
+        for (String hash : hashes)
+            uniqueHashes.add(normalizeHash(hash));
+        if (uniqueHashes.isEmpty())
+            return Set.of();
 
         List<String> ordered = new ArrayList<>(uniqueHashes);
         Set<String> present = new LinkedHashSet<>();
@@ -51,9 +53,11 @@ public final class ChunkStore {
                 String placeholders = placeholders(end - start);
                 try (PreparedStatement ps = c.prepareStatement(
                         "SELECT hash FROM chunks WHERE hash IN (" + placeholders + ")")) {
-                    for (int i = start; i < end; i++) ps.setString(i - start + 1, ordered.get(i));
+                    for (int i = start; i < end; i++)
+                        ps.setString(i - start + 1, ordered.get(i));
                     try (ResultSet rs = ps.executeQuery()) {
-                        while (rs.next()) present.add(normalizeHash(rs.getString("hash")));
+                        while (rs.next())
+                            present.add(normalizeHash(rs.getString("hash")));
                     }
                 }
             }
@@ -76,7 +80,8 @@ public final class ChunkStore {
         if (size <= 0 || size > RabinChunker.MAX_SIZE) {
             throw new IllegalArgumentException("Chunk size is outside the supported range");
         }
-        if (size != content.length) throw new IllegalArgumentException("Declared chunk size does not match payload");
+        if (size != content.length)
+            throw new IllegalArgumentException("Declared chunk size does not match payload");
         if (!normalizedHash.equals(sha256(content))) {
             throw new IllegalArgumentException("Chunk payload does not match its SHA-256 hash");
         }
@@ -96,23 +101,31 @@ public final class ChunkStore {
                     "SELECT size,content FROM chunks WHERE hash=? FOR UPDATE")) {
                 ps.setString(1, normalizedHash);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) throw new SQLException("Chunk was not present after insert: " + normalizedHash);
+                    if (!rs.next())
+                        throw new SQLException("Chunk was not present after insert: " + normalizedHash);
                     int storedSize = rs.getInt("size");
                     byte[] storedContent = rs.getBytes("content");
                     if (storedContent == null || storedSize != size || storedContent.length != size) {
                         throw new SQLException("Stored chunk size is inconsistent: " + normalizedHash);
                     }
                     if (!normalizedHash.equals(sha256(storedContent)) || !Arrays.equals(content, storedContent)) {
-                        throw new SQLException("Stored chunk content does not match its SHA-256 key: " + normalizedHash);
+                        throw new SQLException(
+                                "Stored chunk content does not match its SHA-256 key: " + normalizedHash);
                     }
                 }
             }
             c.commit();
         } catch (SQLException | RuntimeException e) {
-            try { c.rollback(); } catch (SQLException ignored) { }
+            try {
+                c.rollback();
+            } catch (SQLException ignored) {
+            }
             throw e;
         } finally {
-            try { c.setAutoCommit(true); } catch (SQLException ignored) { }
+            try {
+                c.setAutoCommit(true);
+            } catch (SQLException ignored) {
+            }
             pool.release(c);
         }
     }
@@ -135,7 +148,8 @@ public final class ChunkStore {
                 ps.setLong(1, fileId);
                 ps.setLong(2, version);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) throw new SQLException("File version does not exist: " + fileId + " v" + version);
+                    if (!rs.next())
+                        throw new SQLException("File version does not exist: " + fileId + " v" + version);
                     storedManifestText = rs.getString("manifest");
                 }
             }
@@ -155,10 +169,16 @@ public final class ChunkStore {
             verifyVersionMappings(c, fileId, version, manifest);
             c.commit();
         } catch (SQLException | RuntimeException e) {
-            try { c.rollback(); } catch (SQLException ignored) { }
+            try {
+                c.rollback();
+            } catch (SQLException ignored) {
+            }
             throw e;
         } finally {
-            try { c.setAutoCommit(true); } catch (SQLException ignored) { }
+            try {
+                c.setAutoCommit(true);
+            } catch (SQLException ignored) {
+            }
             pool.release(c);
         }
     }
@@ -170,10 +190,11 @@ public final class ChunkStore {
         try (PreparedStatement ps = c.prepareStatement("SELECT size,content FROM chunks WHERE hash=?")) {
             ps.setString(1, normalizedHash);
             try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) throw new SQLException("Chunk not found: " + normalizedHash);
+                if (!rs.next())
+                    throw new SQLException("Chunk not found: " + normalizedHash);
                 int size = rs.getInt("size");
                 byte[] content = rs.getBytes("content");
-                if (content == null || size <= 0 || size != content.length || size > RabinChunker.MAX_SIZE) {
+                if (content == null || size <= 0 || size != content.length || size > RabinChunker.MAX_ACCEPTED_SIZE) {
                     throw new SQLException("Stored chunk has an invalid size: " + normalizedHash);
                 }
                 if (!normalizedHash.equals(sha256(content))) {
@@ -189,7 +210,8 @@ public final class ChunkStore {
     /** Loads and validates a snapshot manifest and its ordered DB mapping. */
     public ChunkManifest loadManifest(long fileId, long version, long totalSize) throws SQLException {
         requireVersionKey(fileId, version);
-        if (totalSize < 0) throw new IllegalArgumentException("Total size cannot be negative");
+        if (totalSize < 0)
+            throw new IllegalArgumentException("Total size cannot be negative");
 
         Connection c = pool.borrow();
         try {
@@ -200,7 +222,8 @@ public final class ChunkStore {
                 ps.setLong(1, fileId);
                 ps.setLong(2, version);
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next()) throw new SQLException("File version does not exist: " + fileId + " v" + version);
+                    if (!rs.next())
+                        throw new SQLException("File version does not exist: " + fileId + " v" + version);
                     manifestText = rs.getString("manifest");
                 }
             }
@@ -219,10 +242,16 @@ public final class ChunkStore {
             c.commit();
             return manifest;
         } catch (SQLException | RuntimeException e) {
-            try { c.rollback(); } catch (SQLException ignored) { }
+            try {
+                c.rollback();
+            } catch (SQLException ignored) {
+            }
             throw e;
         } finally {
-            try { c.setAutoCommit(true); } catch (SQLException ignored) { }
+            try {
+                c.setAutoCommit(true);
+            } catch (SQLException ignored) {
+            }
             pool.release(c);
         }
     }
@@ -248,10 +277,16 @@ public final class ChunkStore {
             c.commit();
             return deleted;
         } catch (SQLException | RuntimeException e) {
-            try { c.rollback(); } catch (SQLException ignored) { }
+            try {
+                c.rollback();
+            } catch (SQLException ignored) {
+            }
             throw e;
         } finally {
-            try { c.setAutoCommit(true); } catch (SQLException ignored) { }
+            try {
+                c.setAutoCommit(true);
+            } catch (SQLException ignored) {
+            }
             pool.release(c);
         }
     }
@@ -272,15 +307,18 @@ public final class ChunkStore {
             Map<String, Integer> foundSizes = new HashMap<>();
             try (PreparedStatement ps = c.prepareStatement(
                     "SELECT hash,size FROM chunks WHERE hash IN (" + placeholders + ")")) {
-                for (int i = start; i < end; i++) ps.setString(i - start + 1, uniqueChunks.get(i).getKey());
+                for (int i = start; i < end; i++)
+                    ps.setString(i - start + 1, uniqueChunks.get(i).getKey());
                 try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) foundSizes.put(normalizeHash(rs.getString("hash")), rs.getInt("size"));
+                    while (rs.next())
+                        foundSizes.put(normalizeHash(rs.getString("hash")), rs.getInt("size"));
                 }
             }
             for (int i = start; i < end; i++) {
                 Map.Entry<String, Integer> expected = uniqueChunks.get(i);
                 Integer actual = foundSizes.get(expected.getKey());
-                if (actual == null) throw new SQLException("Required chunk is missing: " + expected.getKey());
+                if (actual == null)
+                    throw new SQLException("Required chunk is missing: " + expected.getKey());
                 if (!actual.equals(expected.getValue())) {
                     throw new SQLException("Stored chunk size mismatch: " + expected.getKey());
                 }
@@ -289,8 +327,9 @@ public final class ChunkStore {
     }
 
     private void insertVersionChunks(Connection c, long fileId, long version,
-                                     ChunkManifest manifest) throws SQLException {
-        if (manifest.chunkCount() == 0) return;
+            ChunkManifest manifest) throws SQLException {
+        if (manifest.chunkCount() == 0)
+            return;
         try (PreparedStatement ps = c.prepareStatement("""
                 INSERT IGNORE INTO file_version_chunks(file_id,version,chunk_order,chunk_hash,chunk_size)
                 VALUES(?,?,?,?,?)
@@ -309,12 +348,13 @@ public final class ChunkStore {
                     pending = 0;
                 }
             }
-            if (pending > 0) ps.executeBatch();
+            if (pending > 0)
+                ps.executeBatch();
         }
     }
 
     private void verifyVersionMappings(Connection c, long fileId, long version,
-                                        ChunkManifest manifest) throws SQLException {
+            ChunkManifest manifest) throws SQLException {
         int order = 0;
         try (PreparedStatement ps = c.prepareStatement("""
                 SELECT chunk_order,chunk_hash,chunk_size
@@ -324,7 +364,8 @@ public final class ChunkStore {
             ps.setLong(2, version);
             try (ResultSet rs = ps.executeQuery()) {
                 for (ChunkManifest.Entry expected : manifest.chunks()) {
-                    if (!rs.next()) throw new SQLException("File version has an incomplete chunk mapping");
+                    if (!rs.next())
+                        throw new SQLException("File version has an incomplete chunk mapping");
                     if (rs.getInt("chunk_order") != order
                             || !expected.hash().equals(normalizeHash(rs.getString("chunk_hash")))
                             || expected.length() != rs.getInt("chunk_size")) {
@@ -332,7 +373,8 @@ public final class ChunkStore {
                     }
                     order++;
                 }
-                if (rs.next()) throw new SQLException("File version has unexpected chunk mappings");
+                if (rs.next())
+                    throw new SQLException("File version has unexpected chunk mappings");
             }
         }
     }
@@ -357,6 +399,7 @@ public final class ChunkStore {
     }
 
     private void requireVersionKey(long fileId, long version) {
-        if (fileId <= 0 || version <= 0) throw new IllegalArgumentException("Invalid file or version number");
+        if (fileId <= 0 || version <= 0)
+            throw new IllegalArgumentException("Invalid file or version number");
     }
 }

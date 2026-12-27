@@ -20,9 +20,10 @@ import java.util.Objects;
 public final class RabinChunker {
     public static final long POLY = 0x3DA3358B4DC173L;
     public static final int WINDOW = 64;
-    public static final int MIN_SIZE = 1 * 1024 * 1024;
-    public static final int MAX_SIZE = 16 * 1024 * 1024;
-    public static final long MASK_TARGET = (1L << 22) - 1;
+    public static final int MIN_SIZE = 64 * 1024;
+    public static final int MAX_SIZE = 1024 * 1024;
+    public static final long MASK_TARGET = (1L << 18) - 1; // trung bình ~320 KB
+    public static final int MAX_ACCEPTED_SIZE = 16 * 1024 * 1024; // để đọc chunk cũ
 
     private static final int POLY_DEGREE = 63 - Long.numberOfLeadingZeros(POLY);
     private static final int BUFFER_SIZE = 64 * 1024;
@@ -33,8 +34,10 @@ public final class RabinChunker {
     /** A chunk's location in the source file and its content hash. */
     public record Chunk(long offset, int length, String hash) {
         public Chunk {
-            if (offset < 0) throw new IllegalArgumentException("Chunk offset cannot be negative");
-            if (length <= 0) throw new IllegalArgumentException("Chunk length must be positive");
+            if (offset < 0)
+                throw new IllegalArgumentException("Chunk offset cannot be negative");
+            if (length <= 0)
+                throw new IllegalArgumentException("Chunk length must be positive");
             if (hash == null || hash.length() != 64) {
                 throw new IllegalArgumentException("Chunk hash must be a 64-character SHA-256 hex string");
             }
@@ -42,7 +45,8 @@ public final class RabinChunker {
     }
 
     /** Utility class; use {@link #chunk(Path)}. */
-    private RabinChunker() {}
+    private RabinChunker() {
+    }
 
     /**
      * Reads a regular file and returns its content-defined chunks in file order.
@@ -56,7 +60,8 @@ public final class RabinChunker {
     public static List<Chunk> chunk(Path file) throws IOException {
         Objects.requireNonNull(file, "file");
         BasicFileAttributes before = Files.readAttributes(file, BasicFileAttributes.class);
-        if (!before.isRegularFile()) throw new IOException("Not a regular file: " + file);
+        if (!before.isRegularFile())
+            throw new IOException("Not a regular file: " + file);
 
         List<Chunk> chunks = new ArrayList<>();
         byte[] buffer = new byte[BUFFER_SIZE];
@@ -134,17 +139,22 @@ public final class RabinChunker {
      *
      * @throws IllegalArgumentException if offset or length is negative, or their
      *                                  sum overflows a long
-     * @throws IOException if the requested range extends beyond the file
+     * @throws IOException              if the requested range extends beyond the
+     *                                  file
      */
     public static byte[] readChunk(Path file, long offset, int length) throws IOException {
         Objects.requireNonNull(file, "file");
-        if (offset < 0) throw new IllegalArgumentException("Chunk offset cannot be negative");
-        if (length < 0) throw new IllegalArgumentException("Chunk length cannot be negative");
-        if (offset > Long.MAX_VALUE - length) throw new IllegalArgumentException("Chunk range overflows");
+        if (offset < 0)
+            throw new IllegalArgumentException("Chunk offset cannot be negative");
+        if (length < 0)
+            throw new IllegalArgumentException("Chunk length cannot be negative");
+        if (offset > Long.MAX_VALUE - length)
+            throw new IllegalArgumentException("Chunk range overflows");
 
         byte[] result = new byte[length];
         if (length == 0) {
-            if (offset > Files.size(file)) throw new IOException("Chunk offset is beyond end of file");
+            if (offset > Files.size(file))
+                throw new IOException("Chunk offset is beyond end of file");
             return result;
         }
 
@@ -153,8 +163,10 @@ public final class RabinChunker {
             long position = offset;
             while (destination.hasRemaining()) {
                 int count = channel.read(destination, position);
-                if (count < 0) throw new IOException("Unexpected end of file while reading chunk");
-                if (count == 0) continue;
+                if (count < 0)
+                    throw new IOException("Unexpected end of file while reading chunk");
+                if (count == 0)
+                    continue;
                 position += count;
             }
         }
@@ -187,7 +199,9 @@ public final class RabinChunker {
         return table;
     }
 
-    /** Returns the GF(2) remainder; all callers supply values no wider than 61 bits. */
+    /**
+     * Returns the GF(2) remainder; all callers supply values no wider than 61 bits.
+     */
     private static long polynomialRemainder(long value) {
         for (int bit = 63; bit >= POLY_DEGREE; bit--) {
             if ((value & (1L << bit)) != 0) {
