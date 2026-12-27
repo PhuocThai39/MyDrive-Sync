@@ -221,6 +221,12 @@ public class AgentService implements AutoCloseable {
     }
 
     private void uploadLocalChange(long ws, String path, String action) throws Exception {
+        synchronized (chunkUploadLock) {
+            uploadLocked(ws, path, action);
+        }
+    }
+
+    private void uploadLocked(long ws, String path, String action) throws Exception {
         Map<String, String> workspace = workspace(ws);
         if (workspace == null)
             return;
