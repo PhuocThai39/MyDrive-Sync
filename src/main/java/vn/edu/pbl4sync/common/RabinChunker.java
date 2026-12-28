@@ -20,11 +20,10 @@ import java.util.Objects;
 public final class RabinChunker {
     public static final long POLY = 0x3DA3358B4DC173L;
     public static final int WINDOW = 64;
-    public static final int MIN_SIZE = 64 * 1024;
-    public static final int MAX_SIZE = 1024 * 1024;
-    public static final long MASK_TARGET = (1L << 18) - 1; // trung bình ~320 KB
-    public static final int MAX_ACCEPTED_SIZE = 16 * 1024 * 1024; // để đọc chunk cũ
-
+    public static final int MIN_SIZE = 1024 * 1024;
+    public static final int MAX_SIZE = 16 * 1024 * 1024;
+    public static final long MASK_TARGET = (1L << 22) - 1; // trung bình ~320 KB
+   
     private static final int POLY_DEGREE = 63 - Long.numberOfLeadingZeros(POLY);
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final long[] MOD_TABLE = buildModTable();

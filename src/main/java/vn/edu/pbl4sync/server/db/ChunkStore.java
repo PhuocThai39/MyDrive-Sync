@@ -1,8 +1,5 @@
 package vn.edu.pbl4sync.server.db;
 
-import vn.edu.pbl4sync.common.ChunkManifest;
-import vn.edu.pbl4sync.common.RabinChunker;
-
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
@@ -12,6 +9,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,8 +17,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.HexFormat;
 import java.util.regex.Pattern;
+
+import vn.edu.pbl4sync.common.ChunkManifest;
+import vn.edu.pbl4sync.common.RabinChunker;
 
 /** Database access for deduplicated, SHA-256-addressed file chunks. */
 public final class ChunkStore {
@@ -194,7 +194,7 @@ public final class ChunkStore {
                     throw new SQLException("Chunk not found: " + normalizedHash);
                 int size = rs.getInt("size");
                 byte[] content = rs.getBytes("content");
-                if (content == null || size <= 0 || size != content.length || size > RabinChunker.MAX_ACCEPTED_SIZE) {
+                if (content == null || size <= 0 || size != content.length || size > RabinChunker.MAX_SIZE) {
                     throw new SQLException("Stored chunk has an invalid size: " + normalizedHash);
                 }
                 if (!normalizedHash.equals(sha256(content))) {
